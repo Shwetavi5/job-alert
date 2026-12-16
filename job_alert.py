@@ -116,6 +116,8 @@ TITLE_MUST_MATCH = [
     "business analyst", "product analyst", "operations analyst", "marketing analyst",
     "financial analyst", "financial data analyst", "finance analyst", "fp&a analyst",
     "healthcare data analyst", "health data analyst", "data scientist",
+    "business systems analyst", "systems analyst", "intelligence analyst",
+    "insights analyst", "analytics specialist", "analytics associate", "data associate",
 ]
 
 # Universities and public agencies use "II"/"III" for normal levels (e.g. SJSU
@@ -667,7 +669,7 @@ def run_once(report=False):
             stats["title_ok"] += 1
         keep, label = classify(job)
         if report and any(k in job["title"].lower() for k in TITLE_MUST_MATCH + ["data", "analyst", "analytics"]):
-            when = job["posted"].strftime("%H:%M UTC") if job["posted"] else "?"
+            when = job["posted"].astimezone(timezone.utc).strftime("%H:%M UTC") if job["posted"] else "?"
             log(f"  [{'KEEP' if keep else 'SKIP'}] {job['title'][:60]} | {job['company']} | "
                 f"{job['location'][:35]} | posted {when} | {job.get('why', '')}")
         if not keep:
