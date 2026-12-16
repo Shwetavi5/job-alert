@@ -613,6 +613,11 @@ def main():
         log("No job sources configured. Add an Adzuna key, a JSearch key, or company boards in CONFIG.")
         sys.exit(1)
 
+    if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID) and os.getenv("GITHUB_ACTIONS"):
+        log("Telegram secrets are missing. Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in "
+            "Settings > Secrets and variables > Actions. Nothing was checked or saved.")
+        sys.exit(0)
+
     load_state()
     if args.once:
         run_once()
