@@ -54,7 +54,7 @@ ADZUNA_EVERY_MINUTES = 60
 # The free tier allows only a limited number of requests per month, so by default
 # JSearch is checked less often than the other sources (see JSEARCH_EVERY_MINUTES).
 JSEARCH_API_KEY = os.getenv("JSEARCH_API_KEY", "")
-JSEARCH_EVERY_MINUTES = 120
+JSEARCH_EVERY_MINUTES = 1440   # once a day: free plan is ~100 requests/month
 
 # --- Company career pages (optional, no key needed). ---
 # Find the name in a company's careers URL, e.g.
@@ -65,11 +65,17 @@ JSEARCH_EVERY_MINUTES = 120
 # These need NO key and are free, so they are the main source on GitHub Actions.
 # A wrong name is simply skipped (you'll see "HTTP 404" in the log) - remove it.
 GREENHOUSE_BOARDS = [
-    "airbnb", "stripe", "databricks", "instacart", "robinhood",   # checked: these work
-    "lyft", "pinterest", "dropbox", "gusto", "coinbase",          # add/remove as you like
+    # checked and working
+    "airbnb", "stripe", "databricks", "instacart", "robinhood",
+    # more Bay Area / remote-friendly companies (wrong names are skipped with HTTP 404)
+    "lyft", "pinterest", "dropbox", "gusto", "coinbase", "doordashusa", "affirm",
+    "brex", "chime", "samsara", "asana", "discord", "reddit", "twitch", "roblox",
+    "figma", "flexport", "nerdwallet", "sofi", "faire", "grammarly", "checkr",
+    "verkada", "anduril", "scaleai", "duolingo", "squarespace", "okta", "zscaler",
+    "cloudflare", "mongodb", "elastic", "fivetran", "dbtlabsinc", "hightouch",
 ]
-LEVER_BOARDS = []        # e.g. ["companyname"]
-ASHBY_BOARDS = []        # e.g. ["companyname"]
+LEVER_BOARDS = ["palantir", "plaid", "netlify", "attentive"]   # wrong names are skipped
+ASHBY_BOARDS = ["openai", "ramp", "notion", "replit", "vanta", "linear"]
 
 # Optional: extra boards from environment variables, comma-separated.
 GREENHOUSE_BOARDS += [b.strip() for b in os.getenv("GREENHOUSE_BOARDS", "").split(",") if b.strip()]
@@ -288,10 +294,10 @@ def fetch_jsearch():
         return []
     jobs = []
     headers = {"X-RapidAPI-Key": JSEARCH_API_KEY, "X-RapidAPI-Host": "jsearch.p.rapidapi.com"}
-    # Kept small because the free tier has few requests.
-    queries = [f"{t} in San Jose, CA" for t in ["data analyst", "data engineer", "associate data engineer"]]
+    # 3 searches once a day = ~90 requests/month, inside the free plan.
+    queries = ["data analyst in San Jose, CA", "data engineer in San Jose, CA"]
     if INCLUDE_US_REMOTE:
-        queries += [f"remote {t} in USA" for t in ["data analyst", "junior data engineer"]]
+        queries += ["entry level data analyst or data engineer remote in USA"]
     for q in queries:
         params = {
             "query": q,
