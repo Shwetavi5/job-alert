@@ -70,11 +70,11 @@ GREENHOUSE_BOARDS = [
     # more Bay Area / remote-friendly companies (wrong names are skipped with HTTP 404)
     "lyft", "pinterest", "dropbox", "gusto", "coinbase", "doordashusa", "affirm",
     "brex", "chime", "samsara", "asana", "discord", "reddit", "twitch", "roblox",
-    "figma", "flexport", "nerdwallet", "sofi", "faire", "grammarly", "checkr",
-    "verkada", "anduril", "scaleai", "duolingo", "squarespace", "okta", "zscaler",
-    "cloudflare", "mongodb", "elastic", "fivetran", "dbtlabsinc", "hightouch",
+    "figma", "flexport", "sofi", "faire", "checkr",
+    "verkada", "scaleai", "duolingo", "squarespace", "okta", "zscaler",
+    "cloudflare", "mongodb", "elastic", "fivetran", 
 ]
-LEVER_BOARDS = ["palantir", "plaid", "netlify", "attentive"]   # wrong names are skipped
+LEVER_BOARDS = ["palantir"]   # add more: name from jobs.lever.co/<name>
 ASHBY_BOARDS = ["openai", "ramp", "notion", "replit", "vanta", "linear"]
 
 # Optional: extra boards from environment variables, comma-separated.
