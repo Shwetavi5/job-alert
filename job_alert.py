@@ -438,44 +438,66 @@ def min_years_required(text):
     return min(nums) if nums else None
 
 
+CONTRACT_PHRASES = [
+    "contract role", "contract position", "contract job", "contract opportunity",
+    "contract assignment", "contract-to-hire", "contract to hire", "w2 contract",
+    "w-2 contract", "contract (w2)", "contractor role", "temporary position",
+    "temp-to-hire", "c2h", "month contract", "months contract", "-month contract",
+    "duration:", "contract duration", "contract length", "1099",
+]
+
+
 def classify(job):
-    """Return (keep: bool, label: str)."""
+    """Return (keep: bool, label: str). Also stores the reason in job["why"]."""
+    def skip(reason):
+        job["why"] = reason
+        return False, ""
+
     title = job["title"].lower()
     text = job["text"]
     loc = job["location"].lower()
 
     if not any(k in title for k in TITLE_MUST_MATCH):
-        return False, ""
+        return skip("title not in list")
     level_ok = any(w in f"{title} {text[:300]}" for w in LEVEL_OK_WORDS)
     for k in TITLE_EXCLUDE:
         if k in f" {title} " and not (level_ok and k in (" iii", " iv")):
-            return False, ""
-    if any(k in text for k in TEXT_EXCLUDE):
-        return False, ""
+            return skip(f"senior/excluded title ('{k.strip()}')")
+    for k in TEXT_EXCLUDE:
+        if k in text:
+            return skip(f"description says '{k}'")
     years = min_years_required(text)
     substitutes = "substitut" in text  # e.g. "graduate study may be substituted"
     if years is not None and years > MAX_MIN_YEARS and not substitutes:
-        return False, ""
+        return skip(f"asks {years}+ years")
 
     is_remote = "remote" in loc or "remote" in title or "remote" in text[:400]
     # USA only: any state, or remote within the US. Adzuna's "us" search is already US-only.
     in_us, state = us_location(job)
     if job["source"] != "adzuna" and not in_us:
-        return False, ""
+        return skip(f"not in USA ('{job['location'][:40]}')")
 
-    emp = f"{job['type']} {text}".lower()
-    has_w2 = bool(re.search(r"\bw-?2\b", emp))
-    is_contract = any(w in emp for w in ["contract", "contractor", "temporary", "temp-to-hire", "c2h"])
-    is_full_time = any(w in emp for w in ["full_time", "full-time", "full time", "fulltime", "permanent"])
+    # Job type: trust the board's own field first; only clear phrases in the text count.
+    typ = job["type"].lower()
+    blob = f"{typ} {title} {text}"
+    has_w2 = bool(re.search(r"\bw-?2\b", blob))
+    is_full_time = any(w in f"{typ} {title} {text}" for w in
+                       ["full_time", "full-time", "full time", "fulltime", "permanent"])
+    is_contract = (any(w in typ for w in ["contract", "temporary", "temp", "contractor"])
+                   or "contract" in title
+                   or any(p in text for p in CONTRACT_PHRASES))
 
-    if is_full_time and not (is_contract and has_w2):
-        label = "Full-time"
+    if is_contract and not is_full_time:
+        if has_w2:
+            label = "W2 contract"
+        elif REQUIRE_W2_FOR_CONTRACT:
+            return skip("contract without W2")
+        else:
+            label = "Contract (W2 not stated)"
     elif is_contract and has_w2:
         label = "W2 contract"
-    elif is_contract:
-        if REQUIRE_W2_FOR_CONTRACT:
-            return False, ""
-        label = "Contract (W2 not stated)"
+    elif is_full_time:
+        label = "Full-time"
     else:
         label = "Type not stated"
 
@@ -486,12 +508,13 @@ def classify(job):
     junior = any(s in f" {title} {text} " for s in TRAINING_SIGNALS)
     score, matched = fit_score(f" {title} {text} ", years, junior)
     if score < MIN_SCORE:
-        return False, ""
+        return skip(f"fit score {score} below {MIN_SCORE}")
     if junior:
         label = "🌱 Junior-friendly | " + label
     label = f"Fit {score}/100 | " + label
     if matched:
         label += "\nMatches: " + ", ".join(matched[:6])
+    job["why"] = "SENT"
     return True, label
 
 
@@ -617,7 +640,7 @@ def send_jobs(items):
 
 # ------------------------------ Main loop -----------------------------
 
-def run_once():
+def run_once(report=False):
     all_jobs = []
     for name, fn in [("Adzuna", fetch_adzuna), ("JSearch", fetch_jsearch),
                      ("Greenhouse", fetch_greenhouse), ("Lever", fetch_lever), ("Ashby", fetch_ashby)]:
@@ -630,11 +653,23 @@ def run_once():
     stats = {"fetched": len(all_jobs), "fresh": 0, "title_ok": 0, "passed_filters": 0, "already_sent": 0}
     for job in all_jobs:
         if not job["url"] or not fresh_enough(job):
+            # Report mode: also show matching-title jobs from the last 24 h that are too old to send.
+            if report and job["posted"] and any(k in job["title"].lower() for k in TITLE_MUST_MATCH):
+                age_h = (datetime.now(timezone.utc) - job["posted"]).total_seconds() / 3600
+                if age_h <= 24:
+                    keep, _ = classify(job)
+                    log(f"  [OLD ] {job['title'][:60]} | {job['company']} | {job['location'][:35]} | "
+                        f"{age_h:.1f} h old (only last {MAX_AGE_HOURS} h are sent) | would be: "
+                        f"{'KEEP' if keep else 'SKIP - ' + job.get('why', '')}")
             continue
         stats["fresh"] += 1
         if any(k in job["title"].lower() for k in TITLE_MUST_MATCH):
             stats["title_ok"] += 1
         keep, label = classify(job)
+        if report and any(k in job["title"].lower() for k in TITLE_MUST_MATCH + ["data", "analyst", "analytics"]):
+            when = job["posted"].strftime("%H:%M UTC") if job["posted"] else "?"
+            log(f"  [{'KEEP' if keep else 'SKIP'}] {job['title'][:60]} | {job['company']} | "
+                f"{job['location'][:35]} | posted {when} | {job.get('why', '')}")
         if not keep:
             continue
         stats["passed_filters"] += 1
@@ -673,6 +708,7 @@ def main():
     ap = argparse.ArgumentParser(description="Fresh data job alerts to Telegram")
     ap.add_argument("--once", action="store_true", help="check once and exit")
     ap.add_argument("--test", action="store_true", help="send a Telegram test message and exit")
+    ap.add_argument("--report", action="store_true", help="also log every fresh data job and why it was kept or skipped")
     args = ap.parse_args()
 
     if args.test:
@@ -691,7 +727,7 @@ def main():
 
     load_state()
     if args.once:
-        run_once()
+        run_once(report=args.report)
         save_state()
         return
 

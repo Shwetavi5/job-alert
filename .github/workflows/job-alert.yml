@@ -7,7 +7,13 @@ on:
     # Private repository on the free plan? Change to "*/30 * * * *" to stay
     # inside the 2,000 free Actions minutes per month.
     - cron: "*/5 * * * *"
-  workflow_dispatch: {}   # adds a "Run workflow" button for manual runs
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "normal = check and send jobs | report = also list every fresh job and why | test = send a Telegram test message"
+        type: choice
+        options: [normal, report, test]
+        default: normal
 
 permissions:
   contents: write   # lets the job save seen_jobs.json so you never get repeats
@@ -36,7 +42,15 @@ jobs:
           ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
           ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
           JSEARCH_API_KEY: ${{ secrets.JSEARCH_API_KEY }}
-        run: python job_alert.py --once
+          MODE: ${{ github.event.inputs.mode || 'normal' }}
+        run: |
+          if [ "$MODE" = "test" ]; then
+            python job_alert.py --test
+          elif [ "$MODE" = "report" ]; then
+            python job_alert.py --once --report
+          else
+            python job_alert.py --once
+          fi
 
       - name: Save list of already-sent jobs
         run: |
@@ -48,5 +62,6 @@ jobs:
             echo "Nothing new to save."
           else
             git commit -m "Update seen jobs [skip ci]"
+            git pull --rebase -q || true
             git push
           fi
