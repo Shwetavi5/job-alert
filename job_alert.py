@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""
+job_alert.py - Fresh data job alerts sent to Telegram, every 15 minutes.
+
+Built for: Data Analyst / Data Engineer / BI / SQL roles,
+W2 contract or full-time, San Jose / Bay Area or US remote.
+
+Uses only Python's standard library (no pip install needed). Python 3.8+.
+
+Sources (all official APIs or public job-board feeds - no scraping):
+  1. Adzuna API      - aggregates many US job boards (free key: developer.adzuna.com)
+  2. JSearch API     - Google for Jobs results, incl. LinkedIn/Indeed/Glassdoor/ZipRecruiter
+                       listings (key via RapidAPI: "JSearch" by OpenWeb Ninja; free tier is limited)
+  3. Greenhouse / Lever / Ashby - companies' own public career-page feeds (no key needed)
+
+How to run:
+  python job_alert.py --test       # send a test message to Telegram, then exit
+  python job_alert.py --once       # check once and send new jobs (used by GitHub Actions)
+  python job_alert.py              # keep running on your own computer
+
+Keys are read from environment variables (GitHub Actions "Secrets"), so never
+type them into this file if the repository is public.
+"""
+
+import argparse
+import html
+import json
+import os
+import hashlib
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+# =============================== CONFIG ===============================
+
+# --- Telegram (required). See setup steps in the chat / README. ---
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")   # from @BotFather
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")       # your numeric chat id
+
+# --- Adzuna (recommended, free). Leave blank to skip. ---
+ADZUNA_APP_ID = os.getenv("ADZUNA_APP_ID", "")
+ADZUNA_APP_KEY = os.getenv("ADZUNA_APP_KEY", "")
+# Adzuna limits: a new key gets only 25 test calls; "API Access" gives 500 calls/day
+# and 5,000/month. Each Adzuna check uses len(ADZUNA_TERMS) x 2 calls (local + remote),
+# so 3 terms every 60 minutes = 144 calls/day (~4,300/month) - inside the limit.
+ADZUNA_TERMS = ["data analyst", "data engineer", "analytics engineer"]
+ADZUNA_EVERY_MINUTES = 60
+
+# --- JSearch on RapidAPI (optional). Leave blank to skip. ---
+# The free tier allows only a limited number of requests per month, so by default
+# JSearch is checked less often than the other sources (see JSEARCH_EVERY_MINUTES).
+JSEARCH_API_KEY = os.getenv("JSEARCH_API_KEY", "")
+JSEARCH_EVERY_MINUTES = 120
+
+# --- Company career pages (optional, no key needed). ---
+# Find the name in a company's careers URL, e.g.
+#   https://boards.greenhouse.io/<NAME>   or  https://job-boards.greenhouse.io/<NAME>
+#   https://jobs.lever.co/<NAME>
+#   https://jobs.ashbyhq.com/<NAME>
+#
+# These need NO key and are free, so they are the main source on GitHub Actions.
+# A wrong name is simply skipped (you'll see "HTTP 404" in the log) - remove it.
+GREENHOUSE_BOARDS = [
+    "airbnb", "stripe", "databricks", "instacart", "robinhood",   # checked: these work
+    "lyft", "pinterest", "dropbox", "gusto", "coinbase",          # add/remove as you like
+]
+LEVER_BOARDS = []        # e.g. ["companyname"]
+ASHBY_BOARDS = []        # e.g. ["companyname"]
+
+# Optional: extra boards from environment variables, comma-separated.
+GREENHOUSE_BOARDS += [b.strip() for b in os.getenv("GREENHOUSE_BOARDS", "").split(",") if b.strip()]
+LEVER_BOARDS += [b.strip() for b in os.getenv("LEVER_BOARDS", "").split(",") if b.strip()]
+ASHBY_BOARDS += [b.strip() for b in os.getenv("ASHBY_BOARDS", "").split(",") if b.strip()]
+
+CHECK_EVERY_MINUTES = 15
+
+# Searches sent to Adzuna / JSearch.
+SEARCH_TERMS = [
+    "associate data engineer",
+    "junior data engineer",
+    "entry level data engineer",
+    "data analyst",
+    "data engineer",
+    "analytics engineer",
+    "business intelligence analyst",
+    "BI developer",
+    "SQL developer",
+    "ETL developer",
+    "institutional research analyst",
+    "reporting analyst",
+]
+LOCATIONS = ["San Jose, CA"]        # Adzuna searches each location (plus distance below)
+ADZUNA_DISTANCE_KM = 80             # ~50 miles around each location
+INCLUDE_US_REMOTE = True            # also search "remote" across the US
+
+# A job is kept only if its TITLE contains one of these (lowercase).
+TITLE_MUST_MATCH = [
+    "data analyst", "data engineer", "analytics engineer", "analytics analyst",
+    "business intelligence", "bi analyst", "bi developer", "bi engineer",
+    "sql developer", "sql analyst", "etl developer", "etl engineer",
+    "reporting analyst", "database developer", "data warehouse",
+    "tableau", "power bi", "dbt", "snowflake", "data quality",
+    "institutional research", "research analyst", "data specialist",
+    "reporting specialist", "decision support analyst",
+]
+
+# Universities and public agencies use "II"/"III" for normal levels (e.g. SJSU
+# "Institutional Research Analyst III" accepts a master's in place of years).
+# Titles with these words are allowed even if they contain "III".
+LEVEL_OK_WORDS = ["institutional research", "research analyst", "university", "college"]
+
+# Skip titles containing these (too senior for now). Remove words you want to allow.
+TITLE_EXCLUDE = [
+    "senior", "sr.", "sr ", "lead", "principal", "staff", "manager",
+    "director", "head of", "architect", "vp", "intern", " iii", " iv",
+]
+
+# Skip jobs whose stated minimum experience is above this (e.g. "4+ years ... experience").
+MAX_MIN_YEARS = 3
+
+# Phrases that suggest the employer trains or hires juniors. Jobs with these are
+# marked "🌱 Junior-friendly" and sent first.
+TRAINING_SIGNALS = [
+    "0-2 years", "0–2 years", "1-3 years", "1–3 years", "0-3 years", "1-2 years",
+    "entry level", "entry-level", "new grad", "recent graduate", "early career",
+    "associate data", "junior", "data engineer i ", "data analyst i ", "analytics engineer i ",
+    "will train", "willing to train", "training provided", "mentorship", "mentoring",
+    "rotational program", "associate program", "learn on the job",
+    "graduate study may be substituted", "may be substituted for the required experience",
+]
+
+# ---- Fit score (0-100) against Shwetarani's resume. Only jobs >= MIN_SCORE are sent. ----
+MIN_SCORE = 50
+
+# Skills you have, with how much each counts when a posting mentions it.
+MY_SKILLS = {
+    "sql": 14, "t-sql": 6, "sql server": 6, "postgres": 4, "snowflake": 6, "bigquery": 4,
+    "tableau": 8, "power bi": 8, "looker": 4, "dashboard": 5, "excel": 3,
+    "python": 7, "pandas": 3, "dbt": 8, "airflow": 5, "etl": 6, "elt": 3,
+    "data quality": 6, "data validation": 6, "data warehouse": 5, "star schema": 3,
+    "data model": 4, "gcp": 3, "azure": 2, "docker": 2, "git": 2, "stored procedure": 4,
+    "statistic": 3, "regression": 2,
+}
+# Tools you don't have yet; each one a posting *requires* lowers the score a little.
+MY_GAPS = [
+    "spark", "scala", "java ", "kafka", "kubernetes", "aws", "redshift", "databricks",
+    "sas", "spss", "stata", " r ", "hadoop", "informatica", "ssis", "salesforce",
+]
+
+# Skip a job if its description contains any of these (you have an EAD).
+TEXT_EXCLUDE = [
+    "c2c only", "corp to corp only", "corp-to-corp only", "1099 only",
+    "us citizens only", "u.s. citizens only", "must be a us citizen",
+    "must be a u.s. citizen", "green card only", "gc holders only",
+    "usc only", "usc/gc only", "security clearance", "active clearance",
+    "ts/sci", "secret clearance",
+]
+
+# Contract jobs: if True, a contract job is kept only when "W2" appears in it.
+# Full-time jobs are always kept.
+REQUIRE_W2_FOR_CONTRACT = True
+
+# Only alert on jobs posted within this many hours (avoids old reposts).
+MAX_AGE_HOURS = 24
+
+# Where already-sent jobs are remembered (so you never get the same job twice).
+# Only hashes are stored, so the file reveals nothing if the repository is public.
+STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seen_jobs.json")
+FORGET_AFTER_DAYS = 45
+
+# ============================ END CONFIG ==============================
+
+USER_AGENT = "job-alert-script/1.0 (personal job search)"
+TIMEOUT = 30
+
+
+def log(msg):
+    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+
+
+def http_json(url, headers=None, data=None):
+    """GET (or POST if data) a URL and return parsed JSON, or None on error."""
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT, **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as e:
+        log(f"HTTP {e.code} for {url.split('?')[0]}")
+    except Exception as e:  # network errors, bad JSON, timeouts
+        log(f"Error for {url.split('?')[0]}: {e}")
+    return None
+
+
+def parse_time(value):
+    """Turn ISO strings or epoch numbers into an aware UTC datetime (or None)."""
+    if value is None or value == "":
+        return None
+    try:
+        if isinstance(value, (int, float)):
+            # Lever uses milliseconds
+            secs = value / 1000 if value > 10_000_000_000 else value
+            return datetime.fromtimestamp(secs, tz=timezone.utc)
+        s = str(value).strip().replace("Z", "+00:00")
+        dt = datetime.fromisoformat(s)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def strip_tags(text):
+    return re.sub(r"<[^>]+>", " ", text or "")
+
+
+# ------------------------------ Sources -------------------------------
+
+def make_job(source, job_id, title, company, location, url, posted, emp_type, text):
+    return {
+        "key": f"{source}:{job_id}",
+        "source": source,
+        "title": (title or "").strip(),
+        "company": (company or "").strip() or "Unknown company",
+        "location": (location or "").strip(),
+        "url": url or "",
+        "posted": parse_time(posted),
+        "type": (emp_type or "").strip(),
+        "text": strip_tags(text).lower(),
+    }
+
+
+def due(name, every_minutes):
+    """True if source `name` hasn't run in `every_minutes`; records the run time in STATE."""
+    last = STATE["last"].get(name, 0)
+    # small grace so a 60-min source still runs on GitHub's slightly early/late schedules
+    if time.time() - last < every_minutes * 60 - 120:
+        return False
+    STATE["last"][name] = time.time()
+    return True
+
+
+def fetch_adzuna():
+    if not (ADZUNA_APP_ID and ADZUNA_APP_KEY):
+        return []
+    if not due("adzuna", ADZUNA_EVERY_MINUTES):
+        return []
+    jobs = []
+    places = [(loc, ADZUNA_DISTANCE_KM) for loc in LOCATIONS]
+    if INCLUDE_US_REMOTE:
+        places.append(("", None))  # whole US; remote is checked by keyword below
+    max_days = max(1, -(-MAX_AGE_HOURS // 24))
+    for term in ADZUNA_TERMS:
+        for where, dist in places:
+            what = term if where else f"{term} remote"
+            params = {
+                "app_id": ADZUNA_APP_ID,
+                "app_key": ADZUNA_APP_KEY,
+                "what": what,
+                "results_per_page": 50,
+                "max_days_old": max_days,
+                "sort_by": "date",
+                "content-type": "application/json",
+            }
+            if where:
+                params["where"] = where
+                params["distance"] = dist
+            url = "https://api.adzuna.com/v1/api/jobs/us/search/1?" + urllib.parse.urlencode(params)
+            data = http_json(url)
+            for r in (data or {}).get("results", []):
+                emp = " ".join(x for x in [r.get("contract_time"), r.get("contract_type")] if x)
+                jobs.append(make_job(
+                    "adzuna", r.get("id"), r.get("title"),
+                    (r.get("company") or {}).get("display_name"),
+                    (r.get("location") or {}).get("display_name"),
+                    r.get("redirect_url"), r.get("created"), emp,
+                    f"{r.get('title', '')} {r.get('description', '')} {emp}",
+                ))
+            time.sleep(1)  # be polite to the API
+    return jobs
+
+
+def fetch_jsearch():
+    if not JSEARCH_API_KEY:
+        return []
+    if not due("jsearch", JSEARCH_EVERY_MINUTES):
+        return []
+    jobs = []
+    headers = {"X-RapidAPI-Key": JSEARCH_API_KEY, "X-RapidAPI-Host": "jsearch.p.rapidapi.com"}
+    # Kept small because the free tier has few requests.
+    queries = [f"{t} in San Jose, CA" for t in ["data analyst", "data engineer", "associate data engineer"]]
+    if INCLUDE_US_REMOTE:
+        queries += [f"remote {t} in USA" for t in ["data analyst", "junior data engineer"]]
+    for q in queries:
+        params = {
+            "query": q,
+            "page": 1,
+            "num_pages": 1,
+            "date_posted": "today",
+            "employment_types": "FULLTIME,CONTRACTOR",
+            "country": "us",
+        }
+        url = "https://jsearch.p.rapidapi.com/search?" + urllib.parse.urlencode(params)
+        data = http_json(url, headers=headers)
+        for r in (data or {}).get("data", []) or []:
+            loc = ", ".join(x for x in [r.get("job_city"), r.get("job_state")] if x)
+            if r.get("job_is_remote"):
+                loc = (loc + " (Remote)").strip()
+            jobs.append(make_job(
+                "jsearch", r.get("job_id"), r.get("job_title"), r.get("employer_name"),
+                loc, r.get("job_apply_link") or r.get("job_google_link"),
+                r.get("job_posted_at_datetime_utc"), r.get("job_employment_type"),
+                f"{r.get('job_title', '')} {r.get('job_description', '')} {r.get('job_employment_type', '')}",
+            ))
+        time.sleep(1)
+    return jobs
+
+
+def fetch_greenhouse():
+    jobs = []
+    for board in GREENHOUSE_BOARDS:
+        data = http_json(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs?content=true")
+        for r in (data or {}).get("jobs", []):
+            jobs.append(make_job(
+                "greenhouse", r.get("id"), r.get("title"), board,
+                (r.get("location") or {}).get("name"), r.get("absolute_url"),
+                r.get("first_published") or r.get("updated_at"), "",
+                f"{r.get('title', '')} {html.unescape(r.get('content') or '')}",
+            ))
+    return jobs
+
+
+def fetch_lever():
+    jobs = []
+    for board in LEVER_BOARDS:
+        data = http_json(f"https://api.lever.co/v0/postings/{board}?mode=json")
+        for r in data or []:
+            cat = r.get("categories") or {}
+            jobs.append(make_job(
+                "lever", r.get("id"), r.get("text"), board, cat.get("location"),
+                r.get("hostedUrl"), r.get("createdAt"), cat.get("commitment"),
+                f"{r.get('text', '')} {r.get('descriptionPlain', '')} {cat.get('commitment', '')}",
+            ))
+    return jobs
+
+
+def fetch_ashby():
+    jobs = []
+    for board in ASHBY_BOARDS:
+        data = http_json(f"https://api.ashbyhq.com/posting-api/job-board/{board}")
+        for r in (data or {}).get("jobs", []):
+            jobs.append(make_job(
+                "ashby", r.get("id"), r.get("title"), board, r.get("location"),
+                r.get("jobUrl"), r.get("publishedAt"), r.get("employmentType"),
+                f"{r.get('title', '')} {r.get('descriptionPlain', '')} {r.get('employmentType', '')}",
+            ))
+    return jobs
+
+
+# ------------------------------ Filtering -----------------------------
+
+BAY_AREA_WORDS = [
+    "san jose", "santa clara", "sunnyvale", "mountain view", "palo alto", "cupertino",
+    "milpitas", "fremont", "san francisco", "oakland", "redwood city", "san mateo",
+    "menlo park", "foster city", "hayward", "pleasanton", "san ramon", "campbell",
+    "bay area", "california", ", ca",
+]
+
+
+YEARS_RE = re.compile(
+    r"(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|–|to)\s*\d{1,2}\s*\+?\s*)?years?\s+(?:of\s+)?(?:[a-z/&,-]+\s+){0,4}?experience"
+)
+
+
+def min_years_required(text):
+    """Smallest 'N years ... experience' number in the text, or None if not stated."""
+    nums = [int(n) for n in YEARS_RE.findall(text) if 0 <= int(n) <= 15]
+    return min(nums) if nums else None
+
+
+def classify(job):
+    """Return (keep: bool, label: str)."""
+    title = job["title"].lower()
+    text = job["text"]
+    loc = job["location"].lower()
+
+    if not any(k in title for k in TITLE_MUST_MATCH):
+        return False, ""
+    level_ok = any(w in f"{title} {text[:300]}" for w in LEVEL_OK_WORDS)
+    for k in TITLE_EXCLUDE:
+        if k in f" {title} " and not (level_ok and k in (" iii", " iv")):
+            return False, ""
+    if any(k in text for k in TEXT_EXCLUDE):
+        return False, ""
+    years = min_years_required(text)
+    substitutes = "substitut" in text  # e.g. "graduate study may be substituted"
+    if years is not None and years > MAX_MIN_YEARS and not substitutes:
+        return False, ""
+
+    is_remote = "remote" in loc or "remote" in title or "remote" in text[:400]
+    in_area = any(w in loc for w in BAY_AREA_WORDS)
+    # Company boards list jobs worldwide - keep only Bay Area or remote ones.
+    if job["source"] in ("greenhouse", "lever", "ashby", "jsearch") and not (in_area or is_remote):
+        return False, ""
+
+    emp = f"{job['type']} {text}".lower()
+    has_w2 = bool(re.search(r"\bw-?2\b", emp))
+    is_contract = any(w in emp for w in ["contract", "contractor", "temporary", "temp-to-hire", "c2h"])
+    is_full_time = any(w in emp for w in ["full_time", "full-time", "full time", "fulltime", "permanent"])
+
+    if is_full_time and not (is_contract and has_w2):
+        label = "Full-time"
+    elif is_contract and has_w2:
+        label = "W2 contract"
+    elif is_contract:
+        if REQUIRE_W2_FOR_CONTRACT:
+            return False, ""
+        label = "Contract (W2 not stated)"
+    else:
+        label = "Type not stated"
+
+    if is_remote:
+        label += " | Remote"
+    if years is not None:
+        label += f" | {years}+ yrs asked"
+    junior = any(s in f" {title} {text} " for s in TRAINING_SIGNALS)
+    score, matched = fit_score(f" {title} {text} ", years, junior)
+    if score < MIN_SCORE:
+        return False, ""
+    if junior:
+        label = "🌱 Junior-friendly | " + label
+    label = f"Fit {score}/100 | " + label
+    if matched:
+        label += "\nMatches: " + ", ".join(matched[:6])
+    return True, label
+
+
+def fit_score(text, years, junior):
+    """Rough 0-100 fit against the resume. Returns (score, matched skill names)."""
+    matched = [s for s in MY_SKILLS if s in text]
+    skill_points = min(50, sum(MY_SKILLS[s] for s in matched))
+    score = 30 + skill_points
+    if junior:
+        score += 10
+    if years is not None:
+        score += 10 if years <= 2 else (0 if years == 3 else -10)
+    gaps = sum(1 for g in MY_GAPS if g in text)
+    score -= min(15, 3 * gaps)
+    return max(0, min(100, score)), matched
+
+
+def fresh_enough(job):
+    if job["posted"] is None:
+        return True  # unknown date: keep, dedup prevents repeats
+    return datetime.now(timezone.utc) - job["posted"] <= timedelta(hours=MAX_AGE_HOURS)
+
+
+# ------------------------------ Storage -------------------------------
+
+STATE = {"seen": {}, "last": {}}
+
+
+def load_state():
+    global STATE
+    try:
+        with open(STATE_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        STATE = {"seen": data.get("seen", {}), "last": data.get("last", {})}
+    except (FileNotFoundError, json.JSONDecodeError):
+        STATE = {"seen": {}, "last": {}}
+    cutoff = time.time() - FORGET_AFTER_DAYS * 86400
+    STATE["seen"] = {h: t for h, t in STATE["seen"].items() if t >= cutoff}
+
+
+def save_state():
+    tmp = STATE_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(STATE, f, sort_keys=True, indent=0)
+    os.replace(tmp, STATE_PATH)
+
+
+def _h(text):
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+
+
+def signature(job):
+    """Same job posted on several boards -> same signature (title + company)."""
+    t = re.sub(r"[^a-z0-9]+", " ", job["title"].lower()).strip()
+    c = re.sub(r"[^a-z0-9]+", " ", job["company"].lower()).strip()
+    return f"{t}|{c}"
+
+
+def is_new(job):
+    return _h(job["key"]) not in STATE["seen"] and _h(signature(job)) not in STATE["seen"]
+
+
+def mark_seen(job):
+    now = int(time.time())
+    STATE["seen"][_h(job["key"])] = now
+    STATE["seen"][_h(signature(job))] = now
+
+
+# ------------------------------ Telegram ------------------------------
+
+def telegram_send(text):
+    if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
+        log("Telegram not configured - printing instead:\n" + re.sub(r"<[^>]+>", "", text))
+        return True
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    body = urllib.parse.urlencode({
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": "true",
+    }).encode()
+    res = http_json(url, data=body)
+    ok = bool(res and res.get("ok"))
+    if not ok:
+        log(f"Telegram send failed: {res}")
+    return ok
+
+
+def format_job(job, label):
+    e = html.escape
+    age = ""
+    if job["posted"]:
+        mins = int((datetime.now(timezone.utc) - job["posted"]).total_seconds() // 60)
+        age = f"{mins} min ago" if mins < 120 else f"{mins // 60} h ago"
+    main, _, extra = label.partition("\n")
+    lines = [
+        f"<b>{e(job['title'])}</b>",
+        f"🏢 {e(job['company'])} - 📍 {e(job['location'] or 'Location not stated')}",
+        f"{e(main)}" + (f" | {age}" if age else "") + f" | via {job['source']}",
+    ]
+    if extra:
+        lines.append(e(extra))
+    lines.append(f'🔗 <a href="{e(job["url"])}">Open job / apply</a>')
+    return "\n".join(lines)
+
+
+def send_jobs(items):
+    """Send in chunks under Telegram's 4096-character limit. Returns jobs that were sent."""
+    sent, chunk, chunk_jobs = [], "", []
+    for job, label in items:
+        block = format_job(job, label) + "\n\n"
+        if len(chunk) + len(block) > 3800 and chunk:
+            if telegram_send(chunk):
+                sent += chunk_jobs
+            chunk, chunk_jobs = "", []
+            time.sleep(1)
+        chunk += block
+        chunk_jobs.append(job)
+    if chunk and telegram_send(chunk):
+        sent += chunk_jobs
+    return sent
+
+
+# ------------------------------ Main loop -----------------------------
+
+def run_once():
+    all_jobs = []
+    for name, fn in [("Adzuna", fetch_adzuna), ("JSearch", fetch_jsearch),
+                     ("Greenhouse", fetch_greenhouse), ("Lever", fetch_lever), ("Ashby", fetch_ashby)]:
+        found = fn()
+        if found:
+            log(f"{name}: {len(found)} jobs fetched")
+        all_jobs += found
+
+    picked, seen_now = [], set()
+    for job in all_jobs:
+        if not job["url"] or not fresh_enough(job):
+            continue
+        keep, label = classify(job)
+        if not keep:
+            continue
+        sig = signature(job)
+        if sig in seen_now or not is_new(job):
+            continue
+        seen_now.add(sig)
+        picked.append((job, label))
+
+    epoch = datetime.min.replace(tzinfo=timezone.utc)
+    # Best fit first, then newest first.
+    def fit_of(label):
+        m = re.match(r"Fit (\d+)/100", label)
+        return int(m.group(1)) if m else 0
+    picked.sort(key=lambda x: (fit_of(x[1]), x[0]["posted"] or epoch), reverse=True)
+    if not picked:
+        log("No new matching jobs.")
+        return 0
+
+    log(f"{len(picked)} new matching jobs - sending to Telegram")
+    header = f"🔔 <b>{len(picked)} new data job(s)</b> - {datetime.now().strftime('%b %d, %I:%M %p')}\n\n"
+    telegram_send(header.strip())
+    for job in send_jobs(picked):
+        mark_seen(job)
+    return len(picked)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Fresh data job alerts to Telegram")
+    ap.add_argument("--once", action="store_true", help="check once and exit")
+    ap.add_argument("--test", action="store_true", help="send a Telegram test message and exit")
+    args = ap.parse_args()
+
+    if args.test:
+        ok = telegram_send("✅ Job alert bot is connected. You'll get new data jobs here.")
+        sys.exit(0 if ok else 1)
+
+    if not any([ADZUNA_APP_ID and ADZUNA_APP_KEY, JSEARCH_API_KEY,
+                GREENHOUSE_BOARDS, LEVER_BOARDS, ASHBY_BOARDS]):
+        log("No job sources configured. Add an Adzuna key, a JSearch key, or company boards in CONFIG.")
+        sys.exit(1)
+
+    load_state()
+    if args.once:
+        run_once()
+        save_state()
+        return
+
+    log(f"Running. Checking every {CHECK_EVERY_MINUTES} minutes. Press Ctrl+C to stop.")
+    while True:
+        try:
+            run_once()
+            save_state()
+        except Exception as e:
+            log(f"Unexpected error (will retry next round): {e}")
+        time.sleep(CHECK_EVERY_MINUTES * 60)
+
+
+if __name__ == "__main__":
+    main()

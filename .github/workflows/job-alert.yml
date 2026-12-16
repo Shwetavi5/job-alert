@@ -1,0 +1,50 @@
+name: Job alerts to Telegram
+
+on:
+  schedule:
+    # Every 15 minutes (UTC). GitHub may start scheduled runs a few minutes late.
+    # Private repository on the free plan? Change to "*/30 * * * *" to stay
+    # inside the 2,000 free Actions minutes per month.
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}   # adds a "Run workflow" button for manual runs
+
+permissions:
+  contents: write   # lets the job save seen_jobs.json so you never get repeats
+
+concurrency:
+  group: job-alert
+  cancel-in-progress: false
+
+jobs:
+  check-jobs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch jobs and send to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
+          ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
+          JSEARCH_API_KEY: ${{ secrets.JSEARCH_API_KEY }}
+        run: python job_alert.py --once
+
+      - name: Save list of already-sent jobs
+        run: |
+          git config user.name "job-alert-bot"
+          git config user.email "job-alert-bot@users.noreply.github.com"
+          git add seen_jobs.json
+          if git diff --cached --quiet; then
+            echo "Nothing new to save."
+          else
+            git commit -m "Update seen jobs [skip ci]"
+            git push
+          fi
