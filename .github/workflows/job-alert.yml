@@ -2,10 +2,11 @@ name: Job alerts to Telegram
 
 on:
   schedule:
-    # Every 15 minutes (UTC). GitHub may start scheduled runs a few minutes late.
+    # Every 5 minutes (GitHub's shortest allowed schedule). Free for public repositories.
+    # GitHub may start scheduled runs a few minutes late when it is busy.
     # Private repository on the free plan? Change to "*/30 * * * *" to stay
     # inside the 2,000 free Actions minutes per month.
-    - cron: "*/15 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch: {}   # adds a "Run workflow" button for manual runs
 
 permissions:

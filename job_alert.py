@@ -176,8 +176,8 @@ TEXT_EXCLUDE = [
 # Full-time jobs are always kept.
 REQUIRE_W2_FOR_CONTRACT = True
 
-# Only alert on jobs posted within this many hours. The script checks every 15 minutes,
-# so a new posting normally reaches you 15-30 minutes after the company publishes it.
+# Only alert on jobs posted within this many hours. GitHub runs the script every 5 minutes,
+# so a new posting normally reaches you within about 5-15 minutes of being published.
 # 3 hours is a safety margin in case GitHub skips or delays a run - nothing older is sent.
 MAX_AGE_HOURS = 3
 
