@@ -466,7 +466,7 @@ def load_state():
     try:
         with open(STATE_PATH, encoding="utf-8") as f:
             data = json.load(f)
-        STATE = {"seen": data.get("seen", {}), "last": data.get("last", {})}
+        STATE = {"seen": data.get("seen", {}), "last": data.get("last", {}), "welcomed": data.get("welcomed", False)}
     except (FileNotFoundError, json.JSONDecodeError):
         STATE = {"seen": {}, "last": {}}
     cutoff = time.time() - FORGET_AFTER_DAYS * 86400
@@ -568,17 +568,29 @@ def run_once():
         all_jobs += found
 
     picked, seen_now = [], set()
+    stats = {"fetched": len(all_jobs), "fresh": 0, "title_ok": 0, "passed_filters": 0, "already_sent": 0}
     for job in all_jobs:
         if not job["url"] or not fresh_enough(job):
             continue
+        stats["fresh"] += 1
+        if any(k in job["title"].lower() for k in TITLE_MUST_MATCH):
+            stats["title_ok"] += 1
         keep, label = classify(job)
         if not keep:
             continue
+        stats["passed_filters"] += 1
         sig = signature(job)
         if sig in seen_now or not is_new(job):
+            stats["already_sent"] += 1
             continue
         seen_now.add(sig)
         picked.append((job, label))
+    log("Breakdown: " + ", ".join(f"{k}={v}" for k, v in stats.items()))
+
+    if not STATE.get("welcomed"):
+        STATE["welcomed"] = True
+        telegram_send("✅ <b>Job alert bot is live.</b>\nI check every 15 minutes and send new "
+                      "data jobs that fit you (score 50+). Quiet hours mean no new matches.")
 
     epoch = datetime.min.replace(tzinfo=timezone.utc)
     # Best fit first, then newest first.
