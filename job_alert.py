@@ -174,8 +174,10 @@ TEXT_EXCLUDE = [
 # Full-time jobs are always kept.
 REQUIRE_W2_FOR_CONTRACT = True
 
-# Only alert on jobs posted within this many hours (avoids old reposts).
-MAX_AGE_HOURS = 24
+# Only alert on jobs posted within this many hours. The script checks every 15 minutes,
+# so a new posting normally reaches you 15-30 minutes after the company publishes it.
+# 3 hours is a safety margin in case GitHub skips or delays a run - nothing older is sent.
+MAX_AGE_HOURS = 3
 
 # Where already-sent jobs are remembered (so you never get the same job twice).
 # Only hashes are stored, so the file reveals nothing if the repository is public.
@@ -507,7 +509,7 @@ def fit_score(text, years, junior):
 
 def fresh_enough(job):
     if job["posted"] is None:
-        return True  # unknown date: keep, dedup prevents repeats
+        return False  # unknown posting time: skip, so you never get an old link
     return datetime.now(timezone.utc) - job["posted"] <= timedelta(hours=MAX_AGE_HOURS)
 
 
