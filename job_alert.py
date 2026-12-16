@@ -143,8 +143,10 @@ TRAINING_SIGNALS = [
     "graduate study may be substituted", "may be substituted for the required experience",
 ]
 
-# ---- Fit score (0-100) against Shwetarani's resume. Only jobs >= MIN_SCORE are sent. ----
-MIN_SCORE = 50
+# ---- Fit score (0-100) against Shwetarani's resume. ----
+# 0 = send every job whose title matches (the score is still shown in the alert, so you
+# know how much to tailor the resume). Raise it (e.g. 50) to get only close matches.
+MIN_SCORE = 0
 
 # Skills you have, with how much each counts when a posting mentions it.
 MY_SKILLS = {
@@ -334,7 +336,7 @@ def fetch_greenhouse():
             jobs.append(make_job(
                 "greenhouse", r.get("id"), r.get("title"), board,
                 (r.get("location") or {}).get("name"), r.get("absolute_url"),
-                r.get("first_published") or r.get("updated_at"), "",
+                r.get("first_published"), "",
                 f"{r.get('title', '')} {html.unescape(r.get('content') or '')}",
             ))
     return jobs
