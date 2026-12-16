@@ -99,7 +99,7 @@ SEARCH_TERMS = [
     "institutional research analyst",
     "reporting analyst",
 ]
-LOCATIONS = ["San Jose, CA"]        # Adzuna searches each location (plus distance below)
+LOCATIONS = []                      # empty = whole USA (Adzuna's "us" search is US-only)
 ADZUNA_DISTANCE_KM = 80             # ~50 miles around each location
 INCLUDE_US_REMOTE = True            # also search "remote" across the US
 
@@ -253,13 +253,11 @@ def fetch_adzuna():
     if not due("adzuna", ADZUNA_EVERY_MINUTES):
         return []
     jobs = []
-    places = [(loc, ADZUNA_DISTANCE_KM) for loc in LOCATIONS]
-    if INCLUDE_US_REMOTE:
-        places.append(("", None))  # whole US; remote is checked by keyword below
+    places = [(loc, ADZUNA_DISTANCE_KM) for loc in LOCATIONS] or [("", None)]  # "" = all of the USA
     max_days = max(1, -(-MAX_AGE_HOURS // 24))
     for term in ADZUNA_TERMS:
         for where, dist in places:
-            what = term if where else f"{term} remote"
+            what = term
             params = {
                 "app_id": ADZUNA_APP_ID,
                 "app_key": ADZUNA_APP_KEY,
@@ -295,9 +293,8 @@ def fetch_jsearch():
     jobs = []
     headers = {"X-RapidAPI-Key": JSEARCH_API_KEY, "X-RapidAPI-Host": "jsearch.p.rapidapi.com"}
     # 3 searches once a day = ~90 requests/month, inside the free plan.
-    queries = ["data analyst in San Jose, CA", "data engineer in San Jose, CA"]
-    if INCLUDE_US_REMOTE:
-        queries += ["entry level data analyst or data engineer remote in USA"]
+    queries = ["data analyst in USA", "data engineer in USA",
+               "entry level data analyst or data engineer in USA"]
     for q in queries:
         params = {
             "query": q,
@@ -366,12 +363,60 @@ def fetch_ashby():
 
 # ------------------------------ Filtering -----------------------------
 
-BAY_AREA_WORDS = [
-    "san jose", "santa clara", "sunnyvale", "mountain view", "palo alto", "cupertino",
-    "milpitas", "fremont", "san francisco", "oakland", "redwood city", "san mateo",
-    "menlo park", "foster city", "hayward", "pleasanton", "san ramon", "campbell",
-    "bay area", "california", ", ca",
-]
+US_STATES = {
+    "AL": "alabama", "AK": "alaska", "AZ": "arizona", "AR": "arkansas", "CA": "california",
+    "CO": "colorado", "CT": "connecticut", "DE": "delaware", "DC": "district of columbia",
+    "FL": "florida", "GA": "georgia", "HI": "hawaii", "ID": "idaho", "IL": "illinois",
+    "IN": "indiana", "IA": "iowa", "KS": "kansas", "KY": "kentucky", "LA": "louisiana",
+    "ME": "maine", "MD": "maryland", "MA": "massachusetts", "MI": "michigan", "MN": "minnesota",
+    "MS": "mississippi", "MO": "missouri", "MT": "montana", "NE": "nebraska", "NV": "nevada",
+    "NH": "new hampshire", "NJ": "new jersey", "NM": "new mexico", "NY": "new york",
+    "NC": "north carolina", "ND": "north dakota", "OH": "ohio", "OK": "oklahoma", "OR": "oregon",
+    "PA": "pennsylvania", "RI": "rhode island", "SC": "south carolina", "SD": "south dakota",
+    "TN": "tennessee", "TX": "texas", "UT": "utah", "VT": "vermont", "VA": "virginia",
+    "WA": "washington", "WV": "west virginia", "WI": "wisconsin", "WY": "wyoming",
+}
+US_WORDS = ["united states", "usa", "u.s.", "us-remote", "remote us", "remote - us",
+            "remote, us", "us remote", "(us)", "us only", "anywhere in the us"]
+US_CITIES = ["new york", "san francisco", "seattle", "chicago", "boston", "austin", "denver",
+             "atlanta", "los angeles", "san jose", "san diego", "dallas", "houston", "miami",
+             "philadelphia", "phoenix", "portland", "nashville", "salt lake city", "pittsburgh",
+             "minneapolis", "detroit", "charlotte", "raleigh", "washington, d.c.", "palo alto",
+             "mountain view", "sunnyvale", "menlo park", "redwood city", "oakland", "bay area"]
+NON_US = ["canada", "toronto", "vancouver", "montreal", "ontario", "mexico", "brazil", "são paulo",
+          "argentina", "colombia", "united kingdom", "uk", "england", "london", "ireland", "dublin",
+          "germany", "berlin", "munich", "france", "paris", "netherlands", "amsterdam", "spain",
+          "madrid", "portugal", "lisbon", "poland", "warsaw", "switzerland", "zurich", "sweden",
+          "india", "bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "delhi", "singapore",
+          "japan", "tokyo", "korea", "seoul", "china", "hong kong", "taiwan", "australia", "sydney",
+          "melbourne", "new zealand", "israel", "tel aviv", "philippines", "emea", "apac", "latam",
+          "europe", "worldwide", "global"]
+
+
+def us_location(job):
+    """Return (True, state) for a US job, or (False, "") for a non-US one."""
+    raw = job["location"] or ""
+    loc = raw.lower()
+    words = set(re.findall(r"[a-z]+", loc))
+    # 1) Clear US signals: full state names, US cities, "United States"/"US".
+    for abbr, name in US_STATES.items():
+        if name in loc:
+            return True, abbr
+    if any(w in loc for w in US_WORDS) or "us" in words or any(c in loc for c in US_CITIES):
+        return True, "US"
+    # 2) Foreign places (checked before 2-letter codes, so "Bengaluru, IN" isn't Indiana).
+    if any((w in words) if " " not in w else (w in loc) for w in NON_US):
+        return False, ""
+    # 3) 2-letter state codes, e.g. "Austin, TX".
+    for abbr in US_STATES:
+        if re.search(r"(,|\b)\s*%s\b" % abbr, raw):
+            return True, abbr
+    # Bare "Remote" (or blank): keep only if the posting itself says US.
+    head = job["text"][:1500]
+    if any(w in head for w in ["united states", "us-based", "u.s.-based", "based in the us",
+                               "remote (us)", "anywhere in the us", "usa"]):
+        return True, "US"
+    return False, ""
 
 
 YEARS_RE = re.compile(
@@ -405,9 +450,9 @@ def classify(job):
         return False, ""
 
     is_remote = "remote" in loc or "remote" in title or "remote" in text[:400]
-    in_area = any(w in loc for w in BAY_AREA_WORDS)
-    # Company boards list jobs worldwide - keep only Bay Area or remote ones.
-    if job["source"] in ("greenhouse", "lever", "ashby", "jsearch") and not (in_area or is_remote):
+    # USA only: any state, or remote within the US. Adzuna's "us" search is already US-only.
+    in_us, state = us_location(job)
+    if job["source"] != "adzuna" and not in_us:
         return False, ""
 
     emp = f"{job['type']} {text}".lower()
