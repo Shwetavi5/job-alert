@@ -112,6 +112,10 @@ TITLE_MUST_MATCH = [
     "tableau", "power bi", "dbt", "snowflake", "data quality",
     "institutional research", "research analyst", "data specialist",
     "reporting specialist", "decision support analyst",
+    # related analyst roles that use SQL, Excel and dashboards
+    "business analyst", "product analyst", "operations analyst", "marketing analyst",
+    "financial analyst", "financial data analyst", "finance analyst", "fp&a analyst",
+    "healthcare data analyst", "health data analyst", "data scientist",
 ]
 
 # Universities and public agencies use "II"/"III" for normal levels (e.g. SJSU
@@ -294,7 +298,7 @@ def fetch_jsearch():
     headers = {"X-RapidAPI-Key": JSEARCH_API_KEY, "X-RapidAPI-Host": "jsearch.p.rapidapi.com"}
     # 3 searches once a day = ~90 requests/month, inside the free plan.
     queries = ["data analyst in USA", "data engineer in USA",
-               "entry level data analyst or data engineer in USA"]
+               "entry level business analyst or financial analyst in USA"]
     for q in queries:
         params = {
             "query": q,
