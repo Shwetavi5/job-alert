@@ -362,9 +362,14 @@ def fetch_jsearch():
             "job_requirements": "no_experience,under_3_years_experience",
             "country": "us",
         }
-        url = "https://jsearch.p.rapidapi.com/search?" + urllib.parse.urlencode(params)
+        url = "https://jsearch.p.rapidapi.com/search-v2?" + urllib.parse.urlencode(params)
         data = http_json(url, headers=headers)
-        for r in (data or {}).get("data", []) or []:
+        rows = (data or {}).get("data", []) or []
+        if isinstance(rows, dict):  # search-v2 may wrap results, e.g. {"jobs": [...]}
+            rows = rows.get("jobs") or rows.get("results") or []
+        log(f"JSearch '{q[:40]}...': {len(rows)} jobs" +
+            ("" if rows else f" (response keys: {list((data or {}).keys())[:6]})"))
+        for r in rows:
             loc = ", ".join(x for x in [r.get("job_city"), r.get("job_state")] if x)
             if r.get("job_is_remote"):
                 loc = (loc + " (Remote)").strip()
