@@ -731,7 +731,7 @@ def run_once(report=False):
         if report and any(k in job["title"].lower() for k in TITLE_MUST_MATCH + ["data", "analyst", "analytics"]):
             when = job["posted"].astimezone(timezone.utc).strftime("%H:%M UTC") if job["posted"] else "?"
             log(f"  [{'KEEP' if keep else 'SKIP'}] {job['title'][:60]} | {job['company']} | "
-                f"{job['location'][:35]} | posted {when} | {job.get('why', '')}")
+                f"{job['location'][:35]} | posted {when} | {job.get('why', '') or job['url']}")
         if not keep:
             continue
         stats["passed_filters"] += 1
