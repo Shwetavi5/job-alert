@@ -73,16 +73,14 @@ GREENHOUSE_BOARDS = [
     "cloudflare", "mongodb", "elastic", "fivetran",
     # more companies (any wrong name is skipped and logged as HTTP 404)
     # finance / fintech
-    "betterment", "carta", "marqeta", "mercury", "gemini", "remitly", "justworks", "toast",
+    "betterment", "carta", "mercury", "gemini", "justworks", "toast",
     # healthcare / health tech
-    "oscar", "zocdoc", "flatironhealth", "komodohealth", "headway", "doximity", "tempus",
-    # consumer / retail / media
-    "wayfair", "peloton", "etsy", "warbyparker", "nytimes", "thumbtack", "nextdoor",
-    "patreon", "strava", "bumble", "kickstarter", "opendoor", "chegg", "medium",
+    "oscar", "zocdoc", "flatironhealth", "komodohealth", "doximity",     # consumer / retail / media
+    "peloton", "nextdoor",
+    "kickstarter", "medium",
     # software / data / cloud
-    "datadog", "twilio", "hubspot", "gitlab", "hashicorp", "confluent", "airtable",
-    "webflow", "calendly", "benchling", "everlaw", "riotgames", "nuro", "zoox",
-]
+    "datadog", "twilio", "gitlab", "airtable",
+    "webflow", "calendly", "everlaw", "riotgames", "nuro", ]
 LEVER_BOARDS = ["palantir", "spotify", "shieldai"]   # name from jobs.lever.co/<name>
 ASHBY_BOARDS = ["openai", "ramp", "notion", "replit", "vanta", "linear",
                 "deel", "rippling", "posthog", "supabase", "hex", "modal", "clay", "perplexity"]
