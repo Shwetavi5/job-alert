@@ -132,6 +132,9 @@ TITLE_TIERS = {
         "data specialist", "data associate", "analytics associate", "analytics specialist",
         "healthcare data", "health data", "clinical data", "dbt", "snowflake",
         "reporting specialist", "decision support analyst", "analytics analyst",
+        "data consultant", "analytics consultant", "technology analyst", "technical analyst",
+        "application development analyst", "data quality analyst", "business data analyst",
+        "azure data engineer", "snowflake developer", "databricks developer", "data warehouse engineer",
     ],
     "🎯 Stretch": [
         "business analyst", "business systems analyst", "it business analyst", "systems analyst",
@@ -161,6 +164,23 @@ def title_tier(title):
 # Staffing firms: alert reminds you to ask the recruiter for the end client and contract length.
 STAFFING_FIRMS = ["robert half", "insight global", "apex systems", "kforce", "teksystems",
                   "randstad", "aerotek", "motion recruitment", "beacon hill", "addison group"]
+
+# IT consulting / services firms that hire directly on W-2 (EAD is fine, no sponsorship needed).
+CONSULTING_FIRMS = ["tata consultancy", "tcs", "infosys", "tech mahindra", "hcltech", "hcl technologies",
+                    "hcl america", "cognizant", "wipro", "capgemini", "ltimindtree", "lti mindtree",
+                    "mphasis", "persistent systems", "hexaware", "ust global", "ust", "birlasoft",
+                    "virtusa", "zensar", "epam"]
+BAY_AREA = ["san jose", "santa clara", "sunnyvale", "mountain view", "palo alto", "menlo park",
+            "cupertino", "milpitas", "fremont", "san francisco", "oakland", "redwood city",
+            "san mateo", "pleasanton", "san ramon", "foster city", "south san francisco",
+            "hayward", "berkeley", "walnut creek", "emeryville", "campbell", "los gatos", "bay area"]
+
+
+def is_consulting(company):
+    words = re.findall(r"[a-z]+", (company or "").lower())
+    name = " ".join(words)
+    return any((f in words) if " " not in f and len(f) <= 4 else (f in name) for f in CONSULTING_FIRMS)
+
 
 # Universities and public agencies use "II"/"III" for normal levels (e.g. SJSU
 # "Institutional Research Analyst III" accepts a master's in place of years).
@@ -346,12 +366,18 @@ def fetch_jsearch():
         return []
     jobs = []
     headers = {"X-RapidAPI-Key": JSEARCH_API_KEY, "X-RapidAPI-Host": "jsearch.p.rapidapi.com"}
-    # 3 searches once a day = ~90 requests/month, inside the free plan.
-    queries = [
+    # 3 searches per run, twice a day = ~180 requests/month (free plan is 200).
+    # 5 searches rotate, so each one runs about every 20 hours (inside the 24 h window).
+    all_queries = [
         "entry level data analyst",
         "junior data engineer",
         "business intelligence analyst",
+        "data analyst OR data engineer OR SQL developer at Cognizant OR Infosys OR TCS OR Wipro OR HCLTech OR Capgemini OR Tech Mahindra OR LTIMindtree",
+        "data analyst OR ETL developer OR business analyst at EPAM OR Persistent Systems OR UST OR Virtusa OR Mphasis OR Hexaware OR Birlasoft OR Zensar",
     ]
+    start = STATE.setdefault("jsearch_turn", 0) % len(all_queries)
+    queries = [all_queries[(start + k) % len(all_queries)] for k in range(3)]
+    STATE["jsearch_turn"] = start + 3
     for q in queries:
         params = {
             "query": q,
@@ -567,6 +593,10 @@ def classify(job):
     tier = title_tier(job["title"])
     if any(f in job["company"].lower() or f in text[:600] for f in STAFFING_FIRMS):
         label += " | 🏢 Staffing firm: ask the recruiter for the end client & contract length"
+    if is_consulting(job["company"]):
+        label += " | 🏛️ IT consulting firm (W-2 direct hire, EAD OK)"
+    if any(c in job["location"].lower() for c in BAY_AREA):
+        label = "📍 Bay Area | " + label
     score, matched = fit_score(f" {title} {text} ", years, junior)
     if score < MIN_SCORE:
         return skip(f"fit score {score} below {MIN_SCORE}")
