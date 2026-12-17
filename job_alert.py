@@ -348,9 +348,9 @@ def fetch_jsearch():
     headers = {"X-RapidAPI-Key": JSEARCH_API_KEY, "X-RapidAPI-Host": "jsearch.p.rapidapi.com"}
     # 3 searches once a day = ~90 requests/month, inside the free plan.
     queries = [
-        "data analyst OR BI analyst OR reporting analyst OR Tableau developer in USA",
-        "junior data engineer OR analytics engineer OR ETL developer OR SQL developer in USA",
-        "data analyst university OR county OR state government OR healthcare in USA",
+        "entry level data analyst",
+        "junior data engineer",
+        "business intelligence analyst",
     ]
     for q in queries:
         params = {
@@ -359,7 +359,6 @@ def fetch_jsearch():
             "num_pages": 1,
             "date_posted": "today",
             "employment_types": "FULLTIME,CONTRACTOR",
-            "job_requirements": "no_experience,under_3_years_experience",
             "country": "us",
         }
         url = "https://jsearch.p.rapidapi.com/search-v2?" + urllib.parse.urlencode(params)
