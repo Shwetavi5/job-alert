@@ -65,17 +65,27 @@ JSEARCH_EVERY_MINUTES = 1440   # once a day: free plan is ~100 requests/month
 # These need NO key and are free, so they are the main source on GitHub Actions.
 # A wrong name is simply skipped (you'll see "HTTP 404" in the log) - remove it.
 GREENHOUSE_BOARDS = [
-    # checked and working
-    "airbnb", "stripe", "databricks", "instacart", "robinhood",
-    # more Bay Area / remote-friendly companies (wrong names are skipped with HTTP 404)
-    "lyft", "pinterest", "dropbox", "gusto", "coinbase", "doordashusa", "affirm",
-    "brex", "chime", "samsara", "asana", "discord", "reddit", "twitch", "roblox",
-    "figma", "flexport", "sofi", "faire", "checkr",
-    "verkada", "scaleai", "duolingo", "squarespace", "okta", "zscaler",
-    "cloudflare", "mongodb", "elastic", "fivetran", 
+    # tech (checked and working)
+    "airbnb", "stripe", "databricks", "instacart", "robinhood", "lyft", "pinterest",
+    "dropbox", "gusto", "coinbase", "doordashusa", "affirm", "brex", "chime", "samsara",
+    "asana", "discord", "reddit", "twitch", "roblox", "figma", "flexport", "sofi", "faire",
+    "checkr", "verkada", "scaleai", "duolingo", "squarespace", "okta", "zscaler",
+    "cloudflare", "mongodb", "elastic", "fivetran",
+    # more companies (any wrong name is skipped and logged as HTTP 404)
+    # finance / fintech
+    "betterment", "carta", "marqeta", "mercury", "gemini", "remitly", "justworks", "toast",
+    # healthcare / health tech
+    "oscar", "zocdoc", "flatironhealth", "komodohealth", "headway", "doximity", "tempus",
+    # consumer / retail / media
+    "wayfair", "peloton", "etsy", "warbyparker", "nytimes", "thumbtack", "nextdoor",
+    "patreon", "strava", "bumble", "kickstarter", "opendoor", "chegg", "medium",
+    # software / data / cloud
+    "datadog", "twilio", "hubspot", "gitlab", "hashicorp", "confluent", "airtable",
+    "webflow", "calendly", "benchling", "everlaw", "riotgames", "nuro", "zoox",
 ]
-LEVER_BOARDS = ["palantir"]   # add more: name from jobs.lever.co/<name>
-ASHBY_BOARDS = ["openai", "ramp", "notion", "replit", "vanta", "linear"]
+LEVER_BOARDS = ["palantir", "spotify", "shieldai"]   # name from jobs.lever.co/<name>
+ASHBY_BOARDS = ["openai", "ramp", "notion", "replit", "vanta", "linear",
+                "deel", "rippling", "posthog", "supabase", "hex", "modal", "clay", "perplexity"]
 
 # Optional: extra boards from environment variables, comma-separated.
 GREENHOUSE_BOARDS += [b.strip() for b in os.getenv("GREENHOUSE_BOARDS", "").split(",") if b.strip()]
@@ -182,6 +192,8 @@ REQUIRE_W2_FOR_CONTRACT = True
 # so a new posting normally reaches you within about 5-15 minutes of being published.
 # 3 hours is a safety margin in case GitHub skips or delays a run - nothing older is sent.
 MAX_AGE_HOURS = 3
+# JSearch is checked once a day (free plan), so its jobs may be up to 24 h old.
+SOURCE_MAX_AGE_HOURS = {"jsearch": 24}
 
 # Where already-sent jobs are remembered (so you never get the same job twice).
 # Only hashes are stored, so the file reveals nothing if the repository is public.
@@ -537,7 +549,8 @@ def fit_score(text, years, junior):
 def fresh_enough(job):
     if job["posted"] is None:
         return False  # unknown posting time: skip, so you never get an old link
-    return datetime.now(timezone.utc) - job["posted"] <= timedelta(hours=MAX_AGE_HOURS)
+    limit = SOURCE_MAX_AGE_HOURS.get(job["source"], MAX_AGE_HOURS)
+    return datetime.now(timezone.utc) - job["posted"] <= timedelta(hours=limit)
 
 
 # ------------------------------ Storage -------------------------------
