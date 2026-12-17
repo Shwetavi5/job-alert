@@ -75,15 +75,17 @@ GREENHOUSE_BOARDS = [
     # finance / fintech
     "betterment", "carta", "mercury", "gemini", "justworks", "toast",
     # healthcare / health tech
-    "oscar", "zocdoc", "flatironhealth", "komodohealth", "doximity",     # consumer / retail / media
+    "oscar", "zocdoc", "flatironhealth", "komodohealth", "doximity",
+    # consumer / retail / media
     "peloton", "nextdoor",
     "kickstarter", "medium",
     # software / data / cloud
     "datadog", "twilio", "gitlab", "airtable",
-    "webflow", "calendly", "everlaw", "riotgames", "nuro", ]
+    "webflow", "calendly", "everlaw", "riotgames", "nuro",
+]
 LEVER_BOARDS = ["palantir", "spotify", "shieldai"]   # name from jobs.lever.co/<name>
 ASHBY_BOARDS = ["openai", "ramp", "notion", "replit", "vanta", "linear",
-                "deel", "rippling", "posthog", "supabase", "hex", "modal", "clay", "perplexity"]
+                "deel", "posthog", "supabase", "hex", "modal", "perplexity"]
 
 # Optional: extra boards from environment variables, comma-separated.
 GREENHOUSE_BOARDS += [b.strip() for b in os.getenv("GREENHOUSE_BOARDS", "").split(",") if b.strip()]
