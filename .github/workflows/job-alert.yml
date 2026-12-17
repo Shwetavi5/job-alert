@@ -58,11 +58,33 @@ jobs:
           if [ ! -f seen_jobs.json ]; then echo "Nothing to save yet."; exit 0; fi
           git config user.name "job-alert-bot"
           git config user.email "job-alert-bot@users.noreply.github.com"
-          git add seen_jobs.json
-          if git diff --cached --quiet; then
-            echo "Nothing new to save."
-          else
-            git commit -m "Update seen jobs [skip ci]"
-            git pull --rebase -q || true
-            git push
-          fi
+          cp seen_jobs.json /tmp/mine.json
+          for attempt in 1 2 3; do
+            git fetch -q origin main
+            git reset -q --hard origin/main
+            # Merge this run's state with whatever is on main now (never lose sent jobs).
+            python3 - <<'PY'
+          import json
+          mine = json.load(open("/tmp/mine.json"))
+          try:
+              theirs = json.load(open("seen_jobs.json"))
+          except Exception:
+              theirs = {}
+          out = dict(theirs); out.update(mine)
+          out["seen"] = {**theirs.get("seen", {}), **mine.get("seen", {})}
+          last = dict(theirs.get("last", {}))
+          for k, v in mine.get("last", {}).items():
+              last[k] = max(v, last.get(k, 0))
+          out["last"] = last
+          out["jsearch_turn"] = max(mine.get("jsearch_turn", 0), theirs.get("jsearch_turn", 0))
+          out["welcomed"] = mine.get("welcomed") or theirs.get("welcomed", False)
+          json.dump(out, open("seen_jobs.json", "w"), sort_keys=True, indent=0)
+          PY
+            git add seen_jobs.json
+            if git diff --cached --quiet; then echo "Nothing new to save."; exit 0; fi
+            git commit -q -m "Update seen jobs [skip ci]"
+            if git push -q origin HEAD:main; then echo "Saved."; exit 0; fi
+            echo "Push raced with another commit, retrying ($attempt)..."
+            sleep 5
+          done
+          exit 1
