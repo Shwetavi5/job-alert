@@ -43,6 +43,7 @@ jobs:
           ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
           JSEARCH_API_KEY: ${{ secrets.JSEARCH_API_KEY }}
           MODE: ${{ github.event.inputs.mode || 'normal' }}
+          JSEARCH_DEBUG: ${{ github.event.inputs.mode == 'report' && '1' || '' }}
         run: |
           if [ "$MODE" = "test" ]; then
             python job_alert.py --test

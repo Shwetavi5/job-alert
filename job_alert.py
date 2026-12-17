@@ -369,6 +369,10 @@ def fetch_jsearch():
             rows = rows.get("jobs") or rows.get("results") or []
         log(f"JSearch '{q[:40]}...': {len(rows)} jobs" +
             ("" if rows else f" (response keys: {list((data or {}).keys())[:6]})"))
+        if rows and os.getenv("JSEARCH_DEBUG"):
+            sample = rows[0]
+            log("JSearch fields: " + ", ".join(f"{k}={str(v)[:40]!r}" for k, v in sample.items()
+                                                if not isinstance(v, (list, dict)))[:1500])
         for r in rows:
             loc = ", ".join(x for x in [r.get("job_city"), r.get("job_state")] if x)
             if r.get("job_is_remote"):
