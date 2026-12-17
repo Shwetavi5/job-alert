@@ -114,21 +114,53 @@ ADZUNA_DISTANCE_KM = 80             # ~50 miles around each location
 INCLUDE_US_REMOTE = True            # also search "remote" across the US
 
 # A job is kept only if its TITLE contains one of these (lowercase).
-TITLE_MUST_MATCH = [
-    "data analyst", "data engineer", "analytics engineer", "analytics analyst",
-    "business intelligence", "bi analyst", "bi developer", "bi engineer",
-    "sql developer", "sql analyst", "etl developer", "etl engineer",
-    "reporting analyst", "database developer", "data warehouse",
-    "tableau", "power bi", "dbt", "snowflake", "data quality",
-    "institutional research", "research analyst", "data specialist",
-    "reporting specialist", "decision support analyst",
-    # related analyst roles that use SQL, Excel and dashboards
-    "business analyst", "product analyst", "operations analyst", "marketing analyst",
-    "financial analyst", "financial data analyst", "finance analyst", "fp&a analyst",
-    "healthcare data analyst", "health data analyst", "data scientist",
-    "business systems analyst", "systems analyst", "intelligence analyst",
-    "insights analyst", "analytics specialist", "analytics associate", "data associate",
-]
+# Job titles, from best match to stretch. A job is kept if its title contains any of these.
+# Each alert is labeled with its tier, and best matches are sent first.
+TITLE_TIERS = {
+    "⭐ Best match": [
+        "data analyst", "junior data analyst", "data analyst i", "data analyst ii",
+        "business intelligence", "bi analyst", "bi developer", "bi engineer",
+        "reporting analyst", "report developer", "reporting developer",
+        "tableau developer", "tableau", "power bi developer", "power bi",
+        "analytics engineer", "junior analytics engineer",
+        "data engineer", "junior data engineer", "associate data engineer", "data engineer i",
+    ],
+    "✅ Good match": [
+        "sql developer", "t-sql developer", "sql analyst", "database developer",
+        "etl developer", "etl engineer", "data integration", "data warehouse",
+        "data quality", "data integrity", "data qa", "data operations",
+        "data specialist", "data associate", "analytics associate", "analytics specialist",
+        "healthcare data", "health data", "clinical data", "dbt", "snowflake",
+        "reporting specialist", "decision support analyst", "analytics analyst",
+    ],
+    "🎯 Stretch": [
+        "business analyst", "business systems analyst", "it business analyst", "systems analyst",
+        "institutional research", "research data analyst", "research analyst",
+        "machine learning engineer", "ml engineer", "data scientist", "data science",
+        "databricks", "cloud data engineer",
+        "product analyst", "operations analyst", "marketing analyst", "sales analyst",
+        "intelligence analyst", "insights analyst",
+        "financial analyst", "financial data analyst", "finance analyst", "fp&a analyst",
+    ],
+}
+TITLE_MUST_MATCH = [t for tier in TITLE_TIERS.values() for t in tier]
+
+
+def title_tier(title):
+    """Tier of the most specific (longest) matching phrase, e.g. "Clinical Data Analyst"
+    is a Good match via "clinical data", not a Best match via "data analyst"."""
+    t = title.lower()
+    best, best_len = "", 0
+    for tier, words in TITLE_TIERS.items():
+        for w in words:
+            if w in t and len(w) > best_len:
+                best, best_len = tier, len(w)
+    return best
+
+
+# Staffing firms: alert reminds you to ask the recruiter for the end client and contract length.
+STAFFING_FIRMS = ["robert half", "insight global", "apex systems", "kforce", "teksystems",
+                  "randstad", "aerotek", "motion recruitment", "beacon hill", "addison group"]
 
 # Universities and public agencies use "II"/"III" for normal levels (e.g. SJSU
 # "Institutional Research Analyst III" accepts a master's in place of years).
@@ -315,8 +347,11 @@ def fetch_jsearch():
     jobs = []
     headers = {"X-RapidAPI-Key": JSEARCH_API_KEY, "X-RapidAPI-Host": "jsearch.p.rapidapi.com"}
     # 3 searches once a day = ~90 requests/month, inside the free plan.
-    queries = ["data analyst in USA", "data engineer in USA",
-               "entry level business analyst or financial analyst in USA"]
+    queries = [
+        "data analyst OR BI analyst OR reporting analyst OR Tableau developer in USA",
+        "junior data engineer OR analytics engineer OR ETL developer OR SQL developer in USA",
+        "data analyst university OR county OR state government OR healthcare in USA",
+    ]
     for q in queries:
         params = {
             "query": q,
@@ -324,6 +359,7 @@ def fetch_jsearch():
             "num_pages": 1,
             "date_posted": "today",
             "employment_types": "FULLTIME,CONTRACTOR",
+            "job_requirements": "no_experience,under_3_years_experience",
             "country": "us",
         }
         url = "https://jsearch.p.rapidapi.com/search?" + urllib.parse.urlencode(params)
@@ -520,12 +556,15 @@ def classify(job):
     if years is not None:
         label += f" | {years}+ yrs asked"
     junior = any(s in f" {title} {text} " for s in TRAINING_SIGNALS)
+    tier = title_tier(job["title"])
+    if any(f in job["company"].lower() or f in text[:600] for f in STAFFING_FIRMS):
+        label += " | 🏢 Staffing firm: ask the recruiter for the end client & contract length"
     score, matched = fit_score(f" {title} {text} ", years, junior)
     if score < MIN_SCORE:
         return skip(f"fit score {score} below {MIN_SCORE}")
     if junior:
         label = "🌱 Junior-friendly | " + label
-    label = f"Fit {score}/100 | " + label
+    label = f"{tier} | Fit {score}/100 | " + label
     if matched:
         label += "\nMatches: " + ", ".join(matched[:6])
     job["why"] = "SENT"
@@ -703,10 +742,9 @@ def run_once(report=False):
 
     epoch = datetime.min.replace(tzinfo=timezone.utc)
     # Best fit first, then newest first.
-    def fit_of(label):
-        m = re.match(r"Fit (\d+)/100", label)
-        return int(m.group(1)) if m else 0
-    picked.sort(key=lambda x: (fit_of(x[1]), x[0]["posted"] or epoch), reverse=True)
+    tier_rank = {name: i for i, name in enumerate(reversed(list(TITLE_TIERS)))}
+    picked.sort(key=lambda x: (tier_rank.get(title_tier(x[0]["title"]), -1),
+                               x[0]["posted"] or epoch), reverse=True)
     if not picked:
         log("No new matching jobs.")
         return 0
