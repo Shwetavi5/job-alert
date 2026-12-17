@@ -640,7 +640,8 @@ def load_state():
     try:
         with open(STATE_PATH, encoding="utf-8") as f:
             data = json.load(f)
-        STATE = {"seen": data.get("seen", {}), "last": data.get("last", {}), "welcomed": data.get("welcomed", False)}
+        STATE = {"seen": data.get("seen", {}), "last": data.get("last", {}), "welcomed": data.get("welcomed", False),
+                 "jsearch_turn": data.get("jsearch_turn", 0)}
     except (FileNotFoundError, json.JSONDecodeError):
         STATE = {"seen": {}, "last": {}}
     cutoff = time.time() - FORGET_AFTER_DAYS * 86400
