@@ -54,7 +54,7 @@ ADZUNA_EVERY_MINUTES = 60
 # The free tier allows only a limited number of requests per month, so by default
 # JSearch is checked less often than the other sources (see JSEARCH_EVERY_MINUTES).
 JSEARCH_API_KEY = os.getenv("JSEARCH_API_KEY", "")
-JSEARCH_EVERY_MINUTES = 1440   # once a day: free plan is ~100 requests/month
+JSEARCH_EVERY_MINUTES = 720    # twice a day: 3 searches x 2 x 30 days = 180 of the free 200 requests/month
 
 # --- Company career pages (optional, no key needed). ---
 # Find the name in a company's careers URL, e.g.
