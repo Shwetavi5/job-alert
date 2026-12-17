@@ -135,6 +135,7 @@ TITLE_TIERS = {
         "data consultant", "analytics consultant", "technology analyst", "technical analyst",
         "application development analyst", "data quality analyst", "business data analyst",
         "azure data engineer", "snowflake developer", "databricks developer", "data warehouse engineer",
+        "datawarehouse", "data warehouse analyst",
     ],
     "🎯 Stretch": [
         "business analyst", "business systems analyst", "it business analyst", "systems analyst",
@@ -372,8 +373,8 @@ def fetch_jsearch():
         "entry level data analyst",
         "junior data engineer",
         "business intelligence analyst",
-        "data analyst OR data engineer OR SQL developer at Cognizant OR Infosys OR TCS OR Wipro OR HCLTech OR Capgemini OR Tech Mahindra OR LTIMindtree",
-        "data analyst OR ETL developer OR business analyst at EPAM OR Persistent Systems OR UST OR Virtusa OR Mphasis OR Hexaware OR Birlasoft OR Zensar",
+        "data analyst San Jose, CA",            # Bay Area (also catches TCS, Infosys, Cognizant etc. posts)
+        "data engineer San Francisco Bay Area",
     ]
     if os.getenv("JSEARCH_QUERIES"):  # manual test: "query one | query two"
         all_queries = [q.strip() for q in os.getenv("JSEARCH_QUERIES").split("|") if q.strip()][:3]
