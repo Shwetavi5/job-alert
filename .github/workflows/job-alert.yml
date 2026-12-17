@@ -14,6 +14,10 @@ on:
         type: choice
         options: [normal, report, test]
         default: normal
+      queries:
+        description: "(optional, for testing) JSearch searches separated by |"
+        required: false
+        default: ""
 
 permissions:
   contents: write   # lets the job save seen_jobs.json so you never get repeats
@@ -43,6 +47,7 @@ jobs:
           ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
           JSEARCH_API_KEY: ${{ secrets.JSEARCH_API_KEY }}
           MODE: ${{ github.event.inputs.mode || 'normal' }}
+          JSEARCH_QUERIES: ${{ github.event.inputs.queries }}
           JSEARCH_DEBUG: ${{ github.event.inputs.mode == 'report' && '1' || '' }}
         run: |
           if [ "$MODE" = "test" ]; then

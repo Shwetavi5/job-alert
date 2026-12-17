@@ -375,9 +375,12 @@ def fetch_jsearch():
         "data analyst OR data engineer OR SQL developer at Cognizant OR Infosys OR TCS OR Wipro OR HCLTech OR Capgemini OR Tech Mahindra OR LTIMindtree",
         "data analyst OR ETL developer OR business analyst at EPAM OR Persistent Systems OR UST OR Virtusa OR Mphasis OR Hexaware OR Birlasoft OR Zensar",
     ]
+    if os.getenv("JSEARCH_QUERIES"):  # manual test: "query one | query two"
+        all_queries = [q.strip() for q in os.getenv("JSEARCH_QUERIES").split("|") if q.strip()][:3]
     start = STATE.setdefault("jsearch_turn", 0) % len(all_queries)
-    queries = [all_queries[(start + k) % len(all_queries)] for k in range(3)]
-    STATE["jsearch_turn"] = start + 3
+    queries = [all_queries[(start + k) % len(all_queries)] for k in range(min(3, len(all_queries)))]
+    if not os.getenv("JSEARCH_QUERIES"):
+        STATE["jsearch_turn"] = start + 3
     for q in queries:
         params = {
             "query": q,
