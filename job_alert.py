@@ -393,7 +393,7 @@ def fetch_greenhouse():
         for r in (data or {}).get("jobs", []):
             jobs.append(make_job(
                 "greenhouse", r.get("id"), r.get("title"), board,
-                (r.get("location") or {}).get("name"), r.get("absolute_url"),
+                (r.get("location") or {}).get("name"), f"https://job-boards.greenhouse.io/{board}/jobs/{r.get('id')}",
                 r.get("first_published"), "",
                 f"{r.get('title', '')} {html.unescape(r.get('content') or '')}",
             ))
